@@ -157,8 +157,7 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
     if (!ThirdPerson::SceneDepth::Install() || !ThirdPerson::SkyPass::Install(&Desenhar)) return false;
     if (!api->Hook(reinterpret_cast<void*>(g_update.get()), reinterpret_cast<void*>(&Update), reinterpret_cast<void**>(&o_update))) return false;
     const bool pt = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE;
-    const FCSE_Setting s[] = {{pt ? "Brilho do neon" : "Neon brightness", FCSE_SLIDER(60), &MudaBrilho, nullptr, nullptr, 0, 0, 100},
-                              {pt ? "Falhas" : "Flicker", FCSE_SLIDER(50), &MudaFalhas, nullptr, nullptr, 0, 0, 100}};
-    api->RegisterSettings(pt ? "Neon do Mike's Bar" : "Mike's Bar neon", s, 2);
+    // 25/12/2026, escolha do usuario: brilho 60 e falhas 50 TRAVADOS (sem opcao).
+    (void)pt; (void)&MudaBrilho; (void)&MudaFalhas;
     FCSE::Logf("neon pronto"); return true;
 }

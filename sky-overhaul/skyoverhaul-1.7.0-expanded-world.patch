@@ -1,6 +1,9 @@
-# SkyOverhaul.dll 1.7.0 (md5 e70c2fc56a59d190ebebc31af317b11e) -> Expanded World (md5 401671950d5bea38b06243b8513872a4)
+# SkyOverhaul.dll 1.7.0 (md5 e70c2fc56a59d190ebebc31af317b11e) -> Expanded World (md5 9f592db07b7a4eaf07d26e8a89d6baed)
 # offset old_hex new_hex
 8a39 8cf509 c4ab0a
+8299c 00 02
+82bac 00 02
+82bdc 00 02
 a8d50 9a992542 0000b041
 ac820 8cb401 75c004
 ac824 4a ff

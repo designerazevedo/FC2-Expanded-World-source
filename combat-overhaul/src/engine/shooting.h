@@ -50,6 +50,8 @@ void* Agent(void* shooting);
 
 // Sets or clears one of a CPawnAgent's 64 flags, which the brain's flag tasks and scanners read.
 void SetFlag(void* agent, int flag, bool on);
+// FC2 Distritos: reads one of the brain's flags (53 = berserker, set by berserker.dll).
+bool GetFlag(const void* agent, int flag);
 
 // Shakes his aim: for `seconds` his chance at the player takes `factor`, a panic if `panic`. A worse
 // shake that still holds is kept. Returns whether any held.

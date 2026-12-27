@@ -302,7 +302,7 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
     static FCSE_Setting s[2]{};
     s[0].name = "Soldados berserker (% dos soldados)";
     s[0].defaultValue = FCSE_SLIDER(12); s[0].onChanged = OnChance; s[0].minValue = 0; s[0].maxValue = 100;
-    s[0].flags = FCSE_SettingFlag_Hidden;  // fica so no fcse.ini
+    // 25/12/2026: volta a aparecer no menu (escolha do usuario)
     (void)&OnMatar;
     api->RegisterSettings("Berserker", s, 1);
     api->Log("berserker: ligado");

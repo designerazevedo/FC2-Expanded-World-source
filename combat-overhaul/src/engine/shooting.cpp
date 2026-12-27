@@ -133,6 +133,10 @@ void* ProcessorSoldier(const void* processor) {
 
 void* Agent(void* shooting) { return Read<void*>(shooting, kShooter); }
 
+bool GetFlag(const void* agent, int flag) {
+    return agent != nullptr && (Read<uint64_t>(agent, kAgentFlags) >> flag & 1u) != 0;
+}
+
 void SetFlag(void* agent, int flag, bool on) {
     const uint64_t bit = uint64_t{1} << flag;
     const uint64_t flags = Read<uint64_t>(agent, kAgentFlags);

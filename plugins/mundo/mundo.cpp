@@ -59,6 +59,33 @@ void* g_derivedFor = nullptr;
 // ---- teleporte ----
 using TeleportFn = void(__cdecl*)(const float* position);
 FCSE::Relocation<TeleportFn> g_teleport{FCSE::Uplay(0x00136B60)};
+// 26/12/2026: o mapa so conhece o chao; casas e pedras ficam por cima e o jogador aparecia dentro delas. Depois do
+// teleporte, quando a fisica do lugar carrega, um raio desce do alto (camadas do chao e do que esta fixo nele, como o
+// raio do Third Person, docs first-person-aiming) e o jogador vai para a primeira superficie solida.
+namespace Raio {
+    struct Hits { const float* data; uint32_t size; uint32_t capacity; };
+    struct Filtro { void* vtable; uint32_t layers; uint32_t group; };
+    using CastRayFn = void(__fastcall*)(void*, void*, const float*, const float*, Hits*, const Filtro*, void*, uint32_t);
+    using FiltroFn = Filtro*(__fastcall*)(Filtro*, void*, uint32_t, uint32_t);
+    using FreeFn = void(__cdecl*)(const void*);
+    FCSE::Relocation<CastRayFn> g_cast{FCSE::Uplay(0x0048DD30)};
+    FCSE::Relocation<FiltroFn> g_filtroNovo{FCSE::Uplay(0x0048EC40)};
+    FCSE::Relocation<FreeFn> g_free{FCSE::Uplay(0x00228AD0)};
+    FCSE::Relocation<void**> g_sistema{FCSE::Uplay(0x01613D60)};
+    Filtro g_filtro{}; bool g_ok = false;
+    void Instalar() { g_ok = g_cast && g_filtroNovo && g_free && g_sistema; if (g_ok) g_filtroNovo(&g_filtro, nullptr, 0x33, 0); }
+    // altura do primeiro acerto descendo de `de` por `comp` metros; false se nada
+    bool Descer(const float de[3], float comp, float* z) {
+        void* sis = g_ok ? *g_sistema.get() : nullptr;
+        if (!sis) return false;
+        const float d[3] = {0, 0, -comp}; Hits h{};
+        g_cast(sis, nullptr, de, d, &h, &g_filtro, nullptr, 1 | 4);
+        bool achou = h.size > 0; if (achou) *z = h.data[2];
+        if (h.data && (h.capacity & 1) == 0) g_free(h.data);
+        return achou;
+    }
+}
+DWORD g_ajusteAte = 0, g_ajusteDesde = 0, g_vigiaSupAte = 0; float g_ajuste[3]{}, g_sup = 0; int g_vigiaSupN = 0;
 
 std::atomic<bool> g_deus{false};
 // Dano recebido: CFCXCountersComponentPlayer::ApplyDamageModifierFromStim (o mesmo ponto que o Combat
@@ -261,7 +288,25 @@ void CountersVistos(FCSE_MidHookContext* ctx) {
 }
 
 void VidaTick();
+void PilulasTick();
+// 25/12/2026, escolha do usuario: Sol, Clima e Chuva do Sky Overhaul travados em Overhaul (as opcoes estao
+// escondidas na DLL dele; aqui o valor e imposto em toda sessao, mesmo que o fcse.ini diga outra coisa).
+void TravarCeu() {
+    static int tentativas = 0;
+    if (tentativas < 0 || ++tentativas % 60 != 0) return;   // uma vez por segundo ate dar certo
+    const FCSE_PluginAPI* api = FCSE::ApiPointer();
+    if (!api->SetSetting) { tentativas = -1; return; }
+    const bool a = api->SetSetting("SkyOverhaul", "Sun", "Overhaul");
+    const bool b = api->SetSetting("SkyOverhaul", "Weather", "Overhaul");
+    const bool c = api->SetSetting("SkyOverhaul", "Rain", "Overhaul");
+    if ((a && b && c) || tentativas > 600) {
+        FCSE::Logf("mundo: ceu travado (Sol %d, Clima %d, Chuva %d)", a, b, c);
+        tentativas = -1;
+    }
+}
+
 void Tick(FCSE_MidHookContext* ctx) {
+    TravarCeu();
     void* local = Dunia::CTerminal::Local();
     if (g_profile && *g_profile && g_deus)
         *reinterpret_cast<int32_t*>(static_cast<uint8_t*>(*g_profile) + 0x94) = 1;
@@ -454,7 +499,7 @@ bool Rodar(const std::string& code);
 // Com "Sem ataques de malaria" ligada, desliga a bolha apos cada carregamento e cada teleporte.
 // ---- estacoes de onibus novas (estacoes.txt: n, id de um banco da estacao, placa x y z, saida x y z) ----
 // Parado a menos de 1,8 m da placa por 3 s, o jogador vai para a saida da estacao seguinte (em circulo).
-// O id do banco diz se a estacao existe no mundo carregado (as estacoes so existem em Leboa-Sako).
+// O id do banco (ou da placa) diz se a estacao existe no mundo carregado.
 struct Estacao { int n; std::string ref; float px, py, pz, sx, sy, sz; };
 std::vector<Estacao> g_est;
 int g_estAqui = -1; DWORD g_estDesde = 0; bool g_estBloq = false;
@@ -475,7 +520,17 @@ void OnibusTick(void* ent, DWORD agora) {
     if (agora - g_estDesde < 3000) return;
     g_estBloq = true;
     if (LerGlobal("EW8Bus") != "1") { FCSE::Logf("mundo: estacao %d sem banco carregado (%s)", g_est[perto].n, LerGlobal("EW8Bus").c_str()); return; }
-    const Estacao& d = g_est[(perto + 1) % g_est.size()];
+    // cada mapa tem o seu circuito (n / 100: 0 Leboa-Sako, 1 Bowa-Seko); saidas sem placa (z -9999) sao as estacoes
+    // originais do jogo, so destino. Cada uso leva a proxima do circuito, em rodizio.
+    static int rodizio[4]{};
+    const int grupo = g_est[perto].n / 100;
+    std::vector<int> cand;
+    for (size_t i = 0; i < g_est.size(); ++i) if ((int)i != perto && g_est[i].n / 100 == grupo) cand.push_back((int)i);
+    if (cand.empty()) return;
+    int k = 0;
+    for (size_t i = 0; i < cand.size(); ++i) if (cand[i] > perto) { k = (int)i; break; }
+    if (grupo == 1) k = rodizio[1]++ % (int)cand.size();
+    const Estacao& d = g_est[cand[k]];
     float alvo[3] = {d.sx, d.sy, d.sz};
     g_teleport.get()(alvo);
     FCSE::Logf("mundo: onibus da estacao %d para a %d", g_est[perto].n, d.n);
@@ -680,6 +735,31 @@ void FimDoQuadro() {
         g_teleport.get()(alvo);
         g_feitos++;
         FCSE::Logf("mundo: teleporte para %.0f %.0f %.0f", alvo[0], alvo[1], alvo[2]);
+        g_ajuste[0] = alvo[0]; g_ajuste[1] = alvo[1]; g_ajuste[2] = alvo[2]; g_ajusteDesde = agora; g_ajusteAte = agora + 8000;
+    } else if (g_ajusteAte && ent && g_teleport) {
+        // a fisica do lugar novo leva alguns quadros para carregar: tenta de 0,4 s a 8 s depois do teleporte
+        float z = 0; const float de[3] = {g_ajuste[0], g_ajuste[1], 600.0f};   // do alto: a aba do mapa pode ser do outro distrito
+        if (agora - g_ajusteDesde > 400 && Raio::Descer(de, 700.0f, &z)) {
+            g_ajusteAte = 0;
+            float alvo[3] = {g_ajuste[0], g_ajuste[1], z + 0.3f};
+            if (std::fabs(alvo[2] - g_pos[2]) > 0.4f) { g_teleport.get()(alvo); FCSE::Logf("mundo: teleporte ajustado para a superficie em z %.1f (mapa %.1f)", alvo[2], g_ajuste[2]); }
+            else FCSE::Logf("mundo: teleporte ja na superficie (z %.1f)", z);
+            g_sup = alvo[2]; g_vigiaSupAte = agora + 8000; g_vigiaSupN = 0;   // longe, o chao pode terminar de carregar depois: vigia a queda
+        } else if ((long)(agora - g_ajusteAte) > 0) { g_ajusteAte = 0; FCSE::Logf("mundo: teleporte sem superficie achada pelo raio"); }
+    } else if (g_vigiaSupAte && ent && g_teleport) {
+        if ((long)(agora - g_vigiaSupAte) > 0) g_vigiaSupAte = 0;
+        else if (g_vigiaSupN < 30) {
+            // atravessou o chao (que terminou de carregar depois) = ha superficie solida ACIMA dele, no lugar onde esta;
+            // escorregar de uma pedra nao conta (o raio acha o chao embaixo dele)
+            static DWORD ult = 0; float z = 0; const float de[3] = {g_pos[0], g_pos[1], 600.0f};
+            if (agora - ult > 1000) {
+                ult = agora;
+                if (Raio::Descer(de, 700.0f, &z) && z > g_pos[2] + 2.0f) {
+                    float alvo[3] = {g_pos[0], g_pos[1], z + 0.3f}; g_teleport.get()(alvo); g_vigiaSupN++; g_vigiaSupAte = agora + 4000;
+                    FCSE::Logf("mundo: jogador atravessou o chao (z %.1f), de volta a superficie z %.1f", g_pos[2], alvo[2]);
+                }
+            }
+        }
     }
     OnibusTick(ent, agora);
     // A bolha de malaria e os desmaios forcados pelo roteiro ficam com o jogo: a fuga de Pala (A1SM01) so
@@ -773,6 +853,7 @@ void FimDoQuadro() {
     } else if (rastroAte && (int)(agora - rastroAte) >= 0) rastroAte = 0;
     if (g_vigiaLigada && (int)(GetTickCount() - g_vigiaDesde) > 25000) { ArmarVigia(false); g_vigiaLigada = false; RelatarVigia(); FCSE::Logf("vigia desligada"); }
     VidaTick();
+    PilulasTick();
 }
 void AplicaFps();
 void __fastcall UpdateDetour(void* self, void* unused, uint32_t flags) {
@@ -826,6 +907,22 @@ bool Rodar(const std::string& code) {
     void* s = Dunia::GetScriptSystem.get()();
     if (!s) return false;
     return Dunia::CScriptSystem::ExecuteBuffer.get()(s, nullptr, code.c_str(), code.size(), "vida");
+}
+
+// Trapaca: frasco de pilulas de malaria sempre cheio. SetMalariaPillCount limita ao tamanho do frasco
+// (pedir 99 enche o que couber). A cada 2 s, so enquanto a opcao estiver ligada; desligada, o jogo segue normal.
+std::atomic<bool> g_pilulas{false};
+void PilulasTick() {
+    static DWORD ultimo = 0;
+    if (!g_pilulas) return;
+    const DWORD agora = GetTickCount();
+    if (agora - ultimo < 2000) return;
+    ultimo = agora;
+    Rodar("if GetMalariaPillCount and SetMalariaPillCount and GetMalariaPillCount() < 99 then SetMalariaPillCount(99) end");
+}
+void OnPilulas(const FCSE_SettingValue* v, void*) {
+    g_pilulas = v->asCheckbox;
+    FCSE::ApiPointer()->Log(v->asCheckbox ? "mundo: trapaca - pilulas de malaria sempre cheias" : "mundo: trapaca das pilulas desligada");
 }
 
 void VidaTick() {
@@ -982,6 +1079,7 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
         api->Hook((void*)g_vehicleStimParts.address(), (void*)&StimPartsDetour, (void**)&o_stimParts);
     }
     if (!g_teleport) api->Log("mundo: teleporte nao encontrado nesta versao");
+    Raio::Instalar(); if (!Raio::g_ok) api->Log("mundo: raio da fisica nao encontrado, teleporte sem ajuste a superficie");
     if (!g_setEnum || !api->Hook((void*)g_setEnum.address(), (void*)&SetEnumDetour, (void**)&o_setEnum))
         api->Log("mundo: canais de animacao nao encontrados, tecla K desligada");
     api->MidHook(g_inputPass + kLivePawn, &Tick);
@@ -990,11 +1088,15 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
 
     // sem modo deus e sem opcao de malaria: o roteiro da historia depende do desmaio de malaria (fuga de Pala)
     // so dois sliders visiveis (pagina "Dificuldade"); o resto fica no fcse.ini, escondido
-    static FCSE_Setting s[4]{};
-    s[0].name = "Teleporte pelo Mapa-FC2.html";
-    s[0].defaultValue = FCSE_CHECKBOX(false); s[0].onChanged = OnTp; s[0].flags = FCSE_SettingFlag_Hidden;
-    s[1].name = "Civis das vilas com rotina (sentar, fumar)";
-    s[1].defaultValue = FCSE_CHECKBOX(true); s[1].onChanged = OnVida; s[1].flags = FCSE_SettingFlag_Hidden;
+    // 25/12/2026, escolha do usuario: teleporte, civis com rotina e mapa livre ficam TRAVADOS (sem opcao,
+    // nem no fcse.ini): teleporte desligado, civis e mapa livre ligados.
+    { const FCSE_SettingValue nao = FCSE_CHECKBOX(false), sim = FCSE_CHECKBOX(true);
+      OnTp(&nao, nullptr); OnVida(&sim, nullptr);
+      // 26/12/2026: so na maquina do autor, para passear pelo Mapa-FC2.html: [FC2 Expanded World] DevTeleport = 1
+      // no fcse.ini (o fcse.ini do pacote nao tem essa linha, e ela nao aparece no menu).
+      char ini[MAX_PATH]{}; GetModuleFileNameA(nullptr, ini, MAX_PATH);
+      if (char* b = strrchr(ini, '\\')) strcpy_s(b + 1, ini + MAX_PATH - (b + 1), "fcse.ini");
+      if (GetPrivateProfileIntA("FC2 Expanded World", "DevTeleport", 0, ini) == 1) OnTp(&sim, nullptr); }
     if (!LerLista()) api->Log("mundo: vida_civis.txt nao encontrado, civis sem rotina");
     else FCSE::Logf("mundo: %zu civis com rotina", g_civis.size());
     if (LerEstacoes()) FCSE::Logf("mundo: %d estacoes de onibus", (int)g_est.size()); else api->Log("mundo: estacoes.txt nao encontrado");
@@ -1007,9 +1109,7 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
     else api->Log("mundo: protecao da queda apos a morte ligada");
     if (!g_aiDano || !api->Hook((void*)g_aiDano.address(), (void*)&AIDanoDetour, (void**)&o_aiDano))
         api->Log("mundo: ponto do dano causado nao encontrado, slider sem efeito");
-    s[2].name = "Explorar o mapa todo (sem limite da area jogavel)";
-    s[2].defaultValue = FCSE_CHECKBOX(true); s[2].onChanged = OnLivre; s[2].flags = FCSE_SettingFlag_Hidden;
-    api->RegisterSettings("Mundo Expandido", s, 3);
+    { const FCSE_SettingValue sim = FCSE_CHECKBOX(true); OnLivre(&sim, nullptr); }
     // Idioma das opcoes visiveis (o FCSE oficial nao traduz): [FC2 Expanded World] Language = auto | pt | en no fcse.ini;
     // auto = portugues se o Windows estiver em portugues.
     const bool en = [] {
@@ -1030,6 +1130,10 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
     f[0].name = en ? "Show FPS counter" : "Mostrar contador de FPS";
     f[0].defaultValue = FCSE_CHECKBOX(false); f[0].onChanged = OnFps;
     api->RegisterSettings(en ? "Screen" : "Tela", f, 1);
+    static FCSE_Setting t[1]{};
+    t[0].name = en ? "Malaria pill bottle always full" : "Frasco de pilulas de malaria sempre cheio";
+    t[0].defaultValue = FCSE_CHECKBOX(false); t[0].onChanged = OnPilulas;
+    api->RegisterSettings(en ? "Cheats" : "Trapacas", t, 1);
     if (!g_showFpsTest) api->Log("mundo: contador de FPS nao encontrado nesta versao");
     CloseHandle(CreateThread(nullptr, 0, Servidor, nullptr, 0, nullptr));
     api->Log("mundo: pronto");

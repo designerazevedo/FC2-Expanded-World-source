@@ -1,10 +1,10 @@
 # FC2 Expanded World — source code of the compiled files
 
-This folder has the source of every DLL in the Nexus Mods packages of **FC2 Expanded World** (Far Cry 2, mod 414). The packages contain no executables, scripts or nested archives. The only compiled code is the 11 FCSE plugins in `plugins/`, and this folder accounts for all 11:
+This folder has the source of every DLL in the Nexus Mods packages of **FC2 Expanded World** (version 0.7.7) (Far Cry 2, mod 414). The packages contain no executables, scripts or nested archives. The only compiled code is the 11 FCSE plugins in `plugins/`, and this folder accounts for all 11:
 
 | DLL in the package | Where it comes from | How to rebuild it |
 |---|---|---|
-| `berserker.dll`, `buggy.dll`, `imagem.dll`, `lanterna.dll`, `maos.dll`, `mundo.dll`, `neon.dll`, `sangue.dll` | Written for this mod: `plugins/<name>/` | `plugins/<name>/build.cmd` |
+| `berserker.dll`, `imagem.dll`, `lanterna.dll`, `luzglobal.dll`, `maos.dll`, `mundo.dll`, `neon.dll`, `sangue.dll` | Written for this mod: `plugins/<name>/` | `plugins/<name>/build.cmd` |
 | `CombatOverhaul.dll` | The farcry-sdk Combat Overhaul (public domain), with this mod's changes: `combat-overhaul/` | `combat-overhaul/build.ps1` |
 | `SkyOverhaul.dll` | The official Sky Overhaul 1.7.0 DLL (Nexus Mods, Far Cry 2 mod 377; source in the public-domain farcry-sdk) with data values replaced: `sky-overhaul/` | `python sky-overhaul/apply_patch.py <official SkyOverhaul.dll> SkyOverhaul.dll` |
 | `BloodDiamond.dll` | Blood Diamond 2.1 by johbowfor (https://github.com/johbowfor/Blood-Diamond, tag `2.1`), with this mod's changes: `blood-diamond/` | Apply the patch to the 2.1 tag, bake the assets with the project's own tools, build with CMake (see below) |
@@ -12,11 +12,11 @@ This folder has the source of every DLL in the Nexus Mods packages of **FC2 Expa
 ## What the plugins do
 
 - **berserker**: some enemy soldiers drop their gun and charge with a machete. Also makes civilians flee from gunfire and handles bodies.
-- **buggy**: driving speed limit for the player's car, and a lower limit while map sectors are still loading.
 - **imagem**: image post-processing (bloom halo and colour).
 - **lanterna**: flashlight beam and lens.
+- **luzglobal**: screen-space global illumination, FXAA anti-aliasing, sharpening and clothes that get wet in the rain.
 - **maos**: first-person hand adjustments.
-- **mundo**: world features of the expanded map (map teleport option, ambient life, menu names by language).
+- **mundo**: world features of the expanded map (bus station and Mike's Bar fast travel, map teleport option, ambient life, menu names by language).
 - **neon**: neon light signs.
 - **sangue**: bullet wounds and blood decals.
 
@@ -43,14 +43,14 @@ Each DLL was rebuilt from this folder with the commands above and compared byte 
 
 | DLL | Differing bytes |
 |---|---|
-| berserker.dll | 15 of 356,864 |
-| buggy.dll | 8 of 131,072 |
+| berserker.dll | 35 of 356,864 |
 | imagem.dll | 6 of 153,088 |
 | lanterna.dll | 6 of 316,416 |
+| luzglobal.dll | 6 of 152,064 |
 | maos.dll | 6 of 128,000 |
-| mundo.dll | 4 of 206,336 |
-| neon.dll | 4 of 340,480 |
-| sangue.dll | 4 of 160,256 |
+| mundo.dll | 4 of 210,944 |
+| neon.dll | 6 of 340,480 |
+| sangue.dll | 6 of 160,256 |
 | CombatOverhaul.dll | 6 |
 | SkyOverhaul.dll | 0 (`apply_patch.py` checks the MD5 of the input and of the result) |
 

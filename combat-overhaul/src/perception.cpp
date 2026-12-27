@@ -493,6 +493,13 @@ namespace {
         return false;
     }
 
+    // FC2 Distritos: berserkers (brain flag 53, set by berserker.dll) do not care for their lives: they
+    // see the player in full out to kBerserkerSight, through grass, dark and outside the cone, so the
+    // rush never stalls for want of a target.
+    constexpr int kBerserkerFlag = 53;
+    constexpr float kBerserkerSight = 150.0f;
+    bool IsBerserker(const void* soldier) { return Shooting::GetFlag(soldier, kBerserkerFlag); }
+
     void OnConesSet(FCSE_MidHookContext* ctx) {
         const auto* frame = reinterpret_cast<const uint8_t*>(ctx->esp);
         if (Read<uint8_t>(frame, kFrameTargetIsPlayer) == 0) {
@@ -543,7 +550,8 @@ namespace {
 
         const float reach = std::max(Read<float>(cones, kFocusLength), kMaxReach);
         // Inside the player's lit beam he sees all around him, as when he hears the player.
-        const float span = look.heard || look.flashlight.inBeam ? kFullTurn : kHalfTurn;
+        // FC2 Distritos: a berserker (flag 53 from berserker.dll) always sees all around him.
+        const float span = look.heard || look.flashlight.inBeam || IsBerserker(soldier) ? kFullTurn : kHalfTurn;
         Write(cones, kFocusLength, reach);
         Write(cones, kPeripheralLength, std::max(Read<float>(cones, kPeripheralLength), reach));
         Write(cones, kFocusAngle, std::max(Read<float>(cones, kFocusAngle), span));
@@ -1065,6 +1073,13 @@ namespace {
         }
         *applies = true;
         Write<bool>(evaluator, kEvaluatorApplies, true);
+        if (IsBerserker(look.soldier)) {
+            const float* eye = Vec3(at, kContextEye);
+            const float* where = Vec3(at, kContextTargetPosition);
+            if (std::hypot(where[0] - eye[0], where[1] - eye[1]) <= kBerserkerSight) {
+                return 1.0f;
+            }
+        }
         Hiding hiding;
         t_treeLine = at;
         t_behindBush = false;
