@@ -17,6 +17,7 @@
 #include "dunia/lua.h"
 #include "dunia/game.h"
 #include "dunia/sound.h"
+#include "dunia/memory.h"
 #include <cmath>
 #include <string>
 #include <vector>
@@ -498,17 +499,40 @@ bool Rodar(const std::string& code);
 // Bolha de malaria (inicio da historia, A1SM01): fora da regiao por 10 s o jogador desmaia e volta.
 // Com "Sem ataques de malaria" ligada, desliga a bolha apos cada carregamento e cada teleporte.
 // ---- estacoes de onibus novas (estacoes.txt: n, id de um banco da estacao, placa x y z, saida x y z) ----
-// Parado a menos de 1,8 m da placa por 3 s, o jogador vai para a saida da estacao seguinte (em circulo).
+// 29/12/2026 (relato da Nexus: "it automatically teleports me"): como nas estacoes originais, a placa mostra a mao
+// (gatilho usavel da camada Lab/v06/onibus_uso) e o jogador so viaja quando USA a placa, a menos de 3 m dela.
 // O id do banco (ou da placa) diz se a estacao existe no mundo carregado.
 struct Estacao { int n; std::string ref; float px, py, pz, sx, sy, sz; };
 std::vector<Estacao> g_est;
 int g_estAqui = -1; DWORD g_estDesde = 0; bool g_estBloq = false;
 std::string LerGlobal(const char* nome);
+// A acao "use" do jogador (a tecla que ele escolheu): o terminal de entrada entrega cada acao ao seu destino, cujo
+// primeiro metodo virtual a recebe (o mesmo caminho que o DevTools grava). So Steam/Ubisoft, como o teleporte.
+struct AcaoJogo { uint32_t sinal; float valores[3]; uint32_t n; };
+using PassoEntradaFn = void(__fastcall*)(void*, void*, void*, void*);
+using ExecAcaoFn = void(__fastcall*)(void*, void*, const AcaoJogo*, bool);
+FCSE::Relocation<PassoEntradaFn> g_passoEntrada{FCSE::Uplay(0x004F1440)};
+PassoEntradaFn o_passoEntrada = nullptr; ExecAcaoFn o_execAcao = nullptr; bool g_execTentado = false;
+std::atomic<DWORD> g_usoEm{0};
+constexpr uint32_t kSinalUsar = FCSE::Crc32("use");
+void __fastcall ExecAcaoDetour(void* destino, void* x, const AcaoJogo* a, bool mesmoModo) {
+    if (a && a->sinal == kSinalUsar) g_usoEm = GetTickCount();
+    o_execAcao(destino, x, a, mesmoModo);
+}
+void __fastcall PassoEntradaDetour(void* terminal, void* x, void* contexto, void* entradas) {
+    o_passoEntrada(terminal, x, contexto, entradas);
+    if (g_execTentado) return;
+    g_execTentado = true;
+    void* destino = Dunia::Field<void*>(terminal, 0x0C);
+    if (!destino || !FCSE::ApiPointer()->Hook(Dunia::Slot<void*>(destino, 0), (void*)&ExecAcaoDetour, (void**)&o_execAcao))
+        FCSE::Logf("mundo: acao de usar nao encontrada, placas de onibus sem uso");
+    else FCSE::Logf("mundo: acao de usar ligada (placas de onibus)");
+}
 void OnibusTick(void* ent, DWORD agora) {
     if (g_est.empty() || !ent || !g_teleport) return;
     int perto = -1;
     for (size_t i = 0; i < g_est.size(); ++i)
-        if (std::hypot(g_est[i].px - g_pos[0], g_est[i].py - g_pos[1]) < 4.0f && std::fabs(g_est[i].pz - g_pos[2]) < 12.0f) perto = (int)i;
+        if (std::hypot(g_est[i].px - g_pos[0], g_est[i].py - g_pos[1]) < 3.0f && std::fabs(g_est[i].pz - g_pos[2]) < 4.0f) perto = (int)i;
     if (perto < 0) { g_estAqui = -1; g_estBloq = false; return; }
     if (g_estBloq) return;
     if (perto != g_estAqui) {
@@ -517,7 +541,9 @@ void OnibusTick(void* ent, DWORD agora) {
         FCSE::Logf("mundo: perto da estacao %d (z jogador %.1f, placa %.1f)", g_est[perto].n, g_pos[2], g_est[perto].pz);
         return;
     }
-    if (agora - g_estDesde < 3000) return;
+    // so com a placa usada depois de chegar perto (e o IsEntityLoaded ja respondido: 300 ms)
+    const DWORD uso = g_usoEm;
+    if (agora - g_estDesde < 300 || !uso || (int)(uso - g_estDesde) < 0 || agora - uso > 1500) return;
     g_estBloq = true;
     if (LerGlobal("EW8Bus") != "1") { FCSE::Logf("mundo: estacao %d sem banco carregado (%s)", g_est[perto].n, LerGlobal("EW8Bus").c_str()); return; }
     // cada mapa tem o seu circuito (n / 100: 0 Leboa-Sako, 1 Bowa-Seko); saidas sem placa (z -9999) sao as estacoes
@@ -1083,6 +1109,8 @@ extern "C" __declspec(dllexport) bool FCSE_Load(const FCSE_PluginAPI* api) {
     if (!g_setEnum || !api->Hook((void*)g_setEnum.address(), (void*)&SetEnumDetour, (void**)&o_setEnum))
         api->Log("mundo: canais de animacao nao encontrados, tecla K desligada");
     api->MidHook(g_inputPass + kLivePawn, &Tick);
+    if (!g_passoEntrada || !api->Hook((void*)g_passoEntrada.address(), (void*)&PassoEntradaDetour, (void**)&o_passoEntrada))
+        api->Log("mundo: terminal de entrada nao encontrado, placas de onibus sem uso");
     if (!Dunia::CCryEngine::Update || !api->Hook((void*)Dunia::CCryEngine::Update.address(), (void*)&UpdateDetour, (void**)&o_update))
         api->Log("mundo: fim do quadro nao encontrado, teleporte e civis desligados");
 
