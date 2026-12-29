@@ -29,7 +29,7 @@ namespace {
 struct Vila { int w; std::string id; float x, y; int anim, sexo; std::string casa; bool medo = false; double desde = 0, abaixar = 0;
     int etapa = 0, tent = 0; double prox = 0, parado = 0; float saida[2] = {}, ult[2] = {}, alvo[2] = {}; double correr = 0; std::string marca; float lar[3] = {}; std::vector<std::array<float, 3>> abrigos;
     // quem senta (civis_bar.txt): fisica desligada na cadeira, posicao escrita uma vez so (ninguem empurra, ninguem quica)
-    bool senta = false, preso = false, semCadeira = false, morto = false; std::string pose; float cad[3] = {}, assentoZ = 0, ang = 0, vida = -1; unsigned long long idCad = 0; void* ent = nullptr; double tocar = 0; bool tocando = false; int toques = 0, acorda = 0; double nasceu = 0; int correcoes = 0; bool sumido = false; };
+    bool senta = false, preso = false, semCadeira = false, morto = false; std::string pose; float cad[3] = {}, assentoZ = 0, ang = 0, vida = -1; unsigned long long idCad = 0; void* ent = nullptr; double tocar = 0; bool tocando = false; int toques = 0, acorda = 0; double nasceu = 0; int correcoes = 0; bool sumido = false; int cadVolta = 0; bool empurrada = false; };
 struct Rua { int w; float x, y, z; };
 struct Grupo {
     std::vector<std::string> ids; std::string marca[2]; float p[2][3]; int alvo = 1; double inicio = 0, proxTroca = 0;
@@ -199,6 +199,22 @@ void Por(void* e, const float* q, float graus) {
     Dunia::CEntity::Lock(e); Dunia::CEntity::SetPos(e, nullptr, q[0], q[1], q[2]);
     if (Dunia::CEntity::SetAngles) Dunia::CEntity::SetAngles(e, nullptr, 0.0f, 0.0f, graus * 0.01745329f);
 }
+// 29/12/2026 (usuario da Nexus: as cadeiras da frente do bar ja estavam fora do lugar quando ele chegou e os civis
+// ficavam em pe): antes de desistir da cadeira, ela volta para o lugar dela (so a posicao), ate 3 vezes; o civil ainda
+// nao sentou, entao a cadeira nao fica embaixo dele. Teste: plugins\civis_teste_cadeira.txt empurra a cadeira 1 m antes.
+bool g_testeCadeira = false;
+bool CadeiraDeVolta(Vila& v, const float* q) {
+    if (v.preso || v.cadVolta >= 3) return false;
+    void* p = Dunia::CEntitySystem::ProxyOf(v.idCad); if (!p) return false;
+    bool ok = false;
+    if (void* e = Dunia::CEntityProxy::EntityOf(p)) {
+        Dunia::CEntity::Lock(e); Dunia::CEntity::SetPos(e, nullptr, v.cad[0], v.cad[1], v.cad[2]); ok = true;
+        FCSE::Logf("civis: cadeira de %s estava %.2f m fora do lugar, devolvida (%d)", v.id.c_str() + 12, std::hypot(q[0] - v.cad[0], q[1] - v.cad[1]) + std::fabs(q[2] - v.cad[2]), v.cadVolta + 1);
+    }
+    Dunia::CEntityProxy::DecRef(p);
+    if (ok) v.cadVolta++;
+    return ok;
+}
 // levanta: poe ao lado da cadeira antes de religar a fisica, para a cadeira nao empurrar nem tombar
 void Soltar(Vila& v) {
     if (!v.preso) return;
@@ -253,7 +269,11 @@ void Sentados(const float pl[3], const float fw[3], double agora) {
             }
             if (v.acorda == 1) { if (agora < v.tocar) { Dunia::CEntityProxy::DecRef(p); continue; } v.acorda = 2; }
             float q[3];
-            if (!v.semCadeira && Onde(std::to_string(v.idCad), q) && std::hypot(q[0] - v.cad[0], q[1] - v.cad[1]) + std::fabs(q[2] - v.cad[2]) > 0.35f) {
+            if (g_testeCadeira && !v.empurrada && !v.preso && v.idCad) {   // so no teste: empurra a cadeira 1 m
+                v.empurrada = true;
+                if (void* pc = Dunia::CEntitySystem::ProxyOf(v.idCad)) { if (void* ec = Dunia::CEntityProxy::EntityOf(pc)) { Dunia::CEntity::Lock(ec); Dunia::CEntity::SetPos(ec, nullptr, v.cad[0] + 1.0f, v.cad[1], v.cad[2]); } Dunia::CEntityProxy::DecRef(pc); }
+            }
+            if (!v.semCadeira && Onde(std::to_string(v.idCad), q) && std::hypot(q[0] - v.cad[0], q[1] - v.cad[1]) + std::fabs(q[2] - v.cad[2]) > 0.35f && !CadeiraDeVolta(v, q)) {
                 v.semCadeira = true; FCSE::Logf("civis: cadeira de %s saiu do lugar, fica em pe", v.id.c_str() + 12);
                 if (v.preso) { c += "CivSolta(\"" + v.id + "\") "; Soltar(v); v.tocar = agora + 0.6; }
             }
@@ -456,6 +476,7 @@ void Carregar() {
         fclose(f);
     }
     int bar = 0;
+    if (FILE* t = fopen((d + "civis_teste_cadeira.txt").c_str(), "r")) { fclose(t); g_testeCadeira = true; FCSE::Logf("civis: TESTE das cadeiras ligado"); }
     if (FILE* f = fopen((d + "civis_bar.txt").c_str(), "r")) {   // w id sexo pose x y z ang idCadeira cx cy cz lx ly lz n (x y z)*n
         int w, sx, n; char id[32], pose[64]; float a[4], k[3], l[3]; unsigned long long ic;
         while (fscanf(f, "%d %31s %d %63s %f %f %f %f %llu %f %f %f %f %f %f %d", &w, id, &sx, pose, &a[0], &a[1], &a[2], &a[3], &ic, &k[0], &k[1], &k[2], &l[0], &l[1], &l[2], &n) == 16) {
@@ -480,7 +501,7 @@ void Quadro() {
     if (!pl) { g_ultimo = nullptr; return; }
     const double agora = Agora();
     if (pl != g_ultimo) {   // jogo carregado: o mundo e os grupos sao outros
-        g_ultimo = pl; g_mundo = 0; g_grupos.clear(); for (auto& v : g_vilas) { v.medo = false; v.etapa = 0; v.marca.clear(); v.preso = v.tocando = v.semCadeira = v.morto = v.sumido = false; v.ent = nullptr; v.vida = -1; v.correcoes = 0; }
+        g_ultimo = pl; g_mundo = 0; g_grupos.clear(); for (auto& v : g_vilas) { v.medo = false; v.etapa = 0; v.marca.clear(); v.preso = v.tocando = v.semCadeira = v.morto = v.sumido = false; v.cadVolta = 0; v.empurrada = false; v.ent = nullptr; v.vida = -1; v.correcoes = 0; }
         g_emboscada = false; g_proxEmb = 0; g_carregou = agora; g_proxHora = agora + 5; g_proxSpawn = agora + 40; g_sold.clear();
         return;
     }
